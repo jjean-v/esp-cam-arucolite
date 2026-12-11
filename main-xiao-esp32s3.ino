@@ -2,6 +2,7 @@
 #define ARUCO_DB_SIZE 250
 #include <ArucoLite.h>
 #include "esp_camera.h"
+#include "ArucoPose.h"
 #include "FS.h"
 #include "SD.h"
 #include "SPI.h"
@@ -29,12 +30,15 @@
 #define W 320
 #define H 240
 
-#define DEBUG_SAVE_PERIOD_MS 6000
+#define DEBUG_SAVE_PERIOD_MS 2000
 
 typedef ArucoLite<W, H, 16, false> MyAruco_t;
 static MyAruco_t Aruco;
 
 bool sd_ok = false;
+
+const float MARKER_SIZE = 0.08f;   // côté du carré noir, en mètres
+CameraIntrinsics cam = { 292.47f, 298.1f, 163.7f, 122.8f }; // fx, fy, cx, cy (à calibrer)
 
 
 // ---------- Setup ----------
@@ -76,8 +80,8 @@ void setup() {
   config.grab_mode    = CAMERA_GRAB_LATEST;
 
   esp_err_t err = esp_camera_init(&config);
-  sensor_t *s = esp_camera_sensor_get();
-  s->set_hmirror(s, 1); 
+  //sensor_t *s = esp_camera_sensor_get();
+  //s->set_hmirror(s, 1); 
   if (err != ESP_OK) {
     Serial.printf("Erreur init caméra : 0x%x\n", err);
     while (true) delay(1000);
@@ -112,17 +116,27 @@ void loop() {
 
   MyAruco_t::Frame *f = reinterpret_cast<MyAruco_t::Frame *>(fb->buf);
   Aruco.process(*f);
+
   unsigned long t_detect = micros() - t0;
-
-
+  
   esp_camera_fb_return(fb);
   Serial.printf("found %d arucos en %.1f ms\n", Aruco.arucos_found, t_detect / 1000.0);
 
+ 
+
   for (int i = 0; i < Aruco.arucos_found; i++) {
-    aruco_t &a = Aruco.result[i];
-    Serial.printf("id %d : ", a.aruco_idx);
-    for (int p = 0; p < 4; p++)
-      Serial.printf("(%g, %g) ", a.pt[p].x, a.pt[p].y);
-    Serial.println();
+    ArucoPose p;
+    if (aruco_estimate_pose(Aruco.result[i].pt, MARKER_SIZE, cam, p)) { // Calcule la distance
+      Serial.printf("id %d : dist %.2f m, cap %.1f°, yaw %.1f°\n",
+                    Aruco.result[i].aruco_idx, p.distance, p.bearing_deg, p.yaw_deg);
+                    //distance : la distance entre la caméra et le centre du marqueur. forward donne la composante droit devant.
+                    //bearing_deg : l'angle dont il faut tourner pour viser le marqueur (positif = il est à droite).
+                    //yaw_deg : de combien le marqueur est tourné par rapport à toi (0 = vu de face)
+    }
   }
+
+    // Sauvegarde debug toutes les 6 s (avant de rendre le buffer !)
+  
+
+
 }
